@@ -13,6 +13,7 @@ import {
 } from "@toefl-prep/shared";
 import { config } from "../lib/config.js";
 import { synthesizeToFile as realTts, type TtsRequest } from "./tts.js";
+import { inboxSynthesize, OfflineTtsExportedError, readOutbox, writeOutbox } from "./offlineTts.js";
 import { probeSpeechDurationSec } from "./transcode.js";
 import { renderSpeakingAudio, SpeakingAudioOutputCollisionError } from "./speakingAudioRenderer.js";
 import {
@@ -209,6 +210,12 @@ async function finalizeAndPublishSet(input: {
   run: SkillTaskRunner;
   deps: Deps;
   onProgress?: OnGenerationProgress;
+  /**
+   * Set only by publishOfflineSet: the Set was verified before it was staged in the outbox, so it is
+   * neither verified again (a second pass is paid, and could change what the voiced clips say) nor
+   * exported again.
+   */
+  resumeStaged?: boolean;
 }): Promise<{ setId: string }> {
   const { kind, setId } = input;
   // Whether the durable publication intent committed. Once it has, the bytes on disk decide whether
@@ -236,7 +243,7 @@ async function finalizeAndPublishSet(input: {
     if (set.kind === "reading") {
       set = await verifyReadingSet(set, input.run, input.onProgress, setId);
     }
-    if (set.kind === "listening") {
+    if (set.kind === "listening" && !input.resumeStaged) {
       set = await verifyListeningSet(set, input.run, input.onProgress, setId);
     }
     // Item ids again, on the content that will publish: verification can replace whole Items and
@@ -259,6 +266,14 @@ async function finalizeAndPublishSet(input: {
       // cancelled mid-verify must not go on to spend a Set's worth of TTS calls.
       throwIfCancelled(input.deps.abortSignal);
       let scene: SceneGenerationOutcome | undefined;
+      // TTS_BACKEND=offline: stop here, with the verified Set staged in the outbox for someone to
+      // voice (offlineTts.ts). A run that injects its own `tts` is a test or a script, and renders.
+      if (
+        config.ttsBackend === "offline" && !input.resumeStaged && !input.deps.tts &&
+        (set.kind === "speaking" || set.kind === "listening")
+      ) {
+        throw new OfflineTtsExportedError(setId, writeOutbox(set).dir);
+      }
       if (set.kind === "speaking") {
         const rendered = await renderSpeakingAudio(
           set,
@@ -301,6 +316,10 @@ async function finalizeAndPublishSet(input: {
           // (docs/research/2026-08-23-listening-role-band-recentring.md).
           probeDuration: input.deps.probeDuration ?? probeSpeechDurationSec,
         });
+        // The profile names the model that voiced the clips. An offline render did not use Gemini.
+        if (input.resumeStaged && set.audioProfile) {
+          set = { ...set, audioProfile: { ...set.audioProfile, model: "offline-voiced" } };
+        }
       }
       throwIfCancelled(input.deps.abortSignal);
       // The finalization gate covers this call alone. `set` is the outer `let`, so the closure
@@ -393,6 +412,29 @@ async function finalizeAndPublishGeneratedSet(input: {
     run: input.run,
     deps: input.deps,
     ...(input.onProgress ? { onProgress: input.onProgress } : {}),
+  });
+}
+
+/**
+ * Publishes a Set staged by an offline TTS export (TTS_BACKEND=offline), rendering it from the voiced
+ * clips in `inboxDir`. The renderers, pace checks, manifest and publication are the Gemini path's own;
+ * only the synthesis call differs (offlineTts.ts's inboxSynthesize).
+ */
+export async function publishOfflineSet(
+  setId: string,
+  inboxDir: string,
+  deps: Deps = {},
+  onProgress?: OnGenerationProgress,
+): Promise<{ setId: string }> {
+  const { set } = readOutbox(setId);
+  return finalizeAndPublishSet({
+    kind: set.kind,
+    setId,
+    set,
+    run: deps.runSkillTask ?? realRunSkillTask,
+    deps: { ...deps, tts: inboxSynthesize(inboxDir) },
+    resumeStaged: true,
+    ...(onProgress ? { onProgress } : {}),
   });
 }
 

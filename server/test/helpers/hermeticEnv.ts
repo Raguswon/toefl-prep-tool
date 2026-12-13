@@ -21,6 +21,7 @@ export const SCRUBBED_PREFIXES = [
   "GEMINI_",
   "OPENAI_",
   "TTS_",
+  "SCENE_",
   "MODEL_CALL_",
   "SHUTDOWN_",
   "REASONING_",

@@ -2,6 +2,7 @@ import type {
   ReasoningFailureKind,
   ReasoningStatusVM,
 } from "@toefl-prep/shared";
+import { antigravityEnv } from "./antigravityRunner.js";
 import { attemptSupervisorMetrics } from "./attemptSupervisor.js";
 import { reasoningRouteMetrics } from "./router.js";
 import { getModelCallRecorderLossSnapshot } from "../modelCallLog.js";
@@ -114,9 +115,31 @@ function hasCodexLoggedInMarker(output: string): boolean {
     });
 }
 
+/** `agy models` needs a signed-in account, and listing also confirms CODEX_MODEL exists. */
+async function probeAntigravity(options: ProbeOptions): Promise<PreflightOutcome> {
+  const spawn = options.spawn ?? spawnBounded;
+  try {
+    const result = await spawn({
+      bin: options.bin ?? config.codexBin,
+      args: ["models"],
+      prompt: "",
+      cwd: options.cwd ?? config.projectRoot,
+      env: antigravityEnv(),
+      // It fetches the list over the network, so it gets longer than a local status check.
+      timeoutMs: 20_000,
+    });
+    if (!result.ok) return { ok: false, kind: classifyCliFailure(result) };
+    const listed = result.stdout.split(/\r?\n/).some((line) => line.split(/\s/)[0] === config.codexModel);
+    return listed ? { ok: true } : { ok: false, kind: "configuration" };
+  } catch (error) {
+    return { ok: false, kind: thrownFailureKind(error) };
+  }
+}
+
 export async function probeCodex(
   options: ProbeOptions = {},
 ): Promise<PreflightOutcome> {
+  if (config.codexBackend === "antigravity") return probeAntigravity(options);
   const result = await runProbe(options, {
     bin: config.codexBin,
     args: ["login", "status"],

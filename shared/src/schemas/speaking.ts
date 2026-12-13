@@ -111,7 +111,7 @@ export const SpeakingSetSchema = SpeakingGenerationInputSchema.extend({
     // focusRegion: a Set whose image generation failed is still fully practisable. `file` is relative
     // to data/ (e.g. "images/scenarios/spk-abc123.webp") and is also its path under /api/
     // (server/src/routes/images.ts).
-    image: z.object({ file: z.string(), prompt: z.string(), model: z.literal("gpt-image-2") }).optional(),
+    image: z.object({ file: z.string(), prompt: z.string(), model: z.enum(["gpt-image-2", "antigravity-image"]) }).optional(),
     items: z.array(ListenAndRepeatItemSchema).length(7).superRefine(validateResponseWindowRamp),
   }),
 });

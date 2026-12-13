@@ -115,6 +115,7 @@ describe("readAdmissionConfig", () => {
 describe("readReasoningConfig", () => {
   it("returns the reasoning defaults", () => {
     expect(readReasoningConfig({})).toEqual({
+      codexBackend: "codex",
       codexBin: "codex",
       claudeBin: "claude",
       codexModel: "gpt-5.6-sol",
@@ -131,6 +132,7 @@ describe("readReasoningConfig", () => {
       CODEX_REASONING_EFFORT: "xhigh",
       OPENAI_TEXT_PRIMARY: "http",
     })).toEqual({
+      codexBackend: "codex",
       codexBin: "/opt/codex",
       claudeBin: "/opt/claude",
       codexModel: "gpt-5.6-sol",

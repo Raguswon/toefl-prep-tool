@@ -59,6 +59,8 @@ function teardown() {
   control.destroy();
   // A successful CLI may have detached logical work without creating a new OS
   // process group. Reap every such descendant before reporting completion.
+  // Windows has no process groups, and process.exit() hangs on the pending fd 3 read.
+  if (process.platform === "win32") process.kill(process.pid, "SIGKILL");
   try { process.kill(-process.pid, "SIGKILL"); } catch { process.exit(exitFallbackCode); }
 }
 function maybeTeardown() {

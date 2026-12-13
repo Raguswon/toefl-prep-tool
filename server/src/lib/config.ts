@@ -187,6 +187,7 @@ export function readTtsConcurrency(env: Readonly<Record<string, string | undefin
 
 export function readReasoningConfig(env: Readonly<Record<string, string | undefined>>) {
   return {
+    codexBackend: readEnum(env, "CODEX_BACKEND", ["codex", "antigravity"] as const, "codex"),
     codexBin: readNonBlank(env, "CODEX_BIN", "codex"),
     claudeBin: readNonBlank(env, "CLAUDE_BIN", "claude"),
     codexModel: readNonBlank(env, "CODEX_MODEL", "gpt-5.6-sol"),
@@ -321,6 +322,12 @@ export const config = {
   geminiTtsModel: readNonBlank(process.env, "GEMINI_TTS_MODEL", "gemini-3.1-flash-tts-preview"),
   modelCallRetentionDays: readModelCallRetentionDays(process.env),
   ttsConcurrency: readTtsConcurrency(process.env),
+  // "offline" stops Speaking and Listening generation after verification and stages the Set for
+  // voicing by hand (services/offlineTts.ts); "gemini" renders it.
+  // "antigravity" paints a Listen and Repeat scene with the Antigravity CLI's image generator instead of
+  // OpenAI (services/reasoning/antigravityImage.ts). It reuses CODEX_BIN and CODEX_MODEL for the agy CLI.
+  sceneImageBackend: readEnum(process.env, "SCENE_IMAGE_BACKEND", ["openai", "antigravity"] as const, "openai"),
+  ttsBackend: readEnum(process.env, "TTS_BACKEND", ["gemini", "offline"] as const, "gemini"),
   ...readReasoningConfig(process.env),
   ...readClaudeCliConfig(process.env),
   ...readRouteTimeoutConfig(process.env),

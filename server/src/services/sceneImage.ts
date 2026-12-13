@@ -5,6 +5,7 @@ import { z } from "zod";
 import { FocusRegionSchema, type FocusRegion, type SpeakingSet } from "@toefl-prep/shared";
 import { config } from "../lib/config.js";
 import { resolveRealPathWithinBase } from "../lib/paths.js";
+import { AntigravityImageError, generateImageWithAntigravity } from "./reasoning/antigravityImage.js";
 import {
   JudgeError,
   safeResponseJson,
@@ -21,6 +22,9 @@ export type Region = FocusRegion;
 
 // Not configurable: the STYLE prompt below was validated against this model.
 export const SCENE_IMAGE_MODEL = "gpt-image-2";
+// Local addition: what a Set records when SCENE_IMAGE_BACKEND=antigravity painted its scene.
+export const ANTIGRAVITY_SCENE_IMAGE_MODEL = "antigravity-image";
+export type SceneImageModelName = typeof SCENE_IMAGE_MODEL | typeof ANTIGRAVITY_SCENE_IMAGE_MODEL;
 
 // VERBATIM FIXTURE: do not reword. This text was validated live against the official ETS reference
 // illustration (ADR 0014). "WATER AND SWIMMING POOLS ARE GRAY, NOT BLUE OR CYAN" and the "COMPLETELY
@@ -334,7 +338,7 @@ export async function generateSceneImage(
   setId: string,
   lr: ScenePromptInput,
   deps: Deps = {}
-): Promise<{ file: string; prompt: string; model: typeof SCENE_IMAGE_MODEL }> {
+): Promise<{ file: string; prompt: string; model: SceneImageModelName }> {
   if (!SET_ID_RE.test(setId)) {
     throw new SceneImageError("bad-set-id", `set id "${setId}" contains characters outside [A-Za-z0-9_-]`);
   }
@@ -342,34 +346,46 @@ export async function generateSceneImage(
   const prompt = composeScenePrompt(lr);
 
   deps.signal?.throwIfAborted();
-  const res = await doFetch("https://api.openai.com/v1/images/generations", {
-    method: "POST",
-    ...(deps.signal ? { signal: deps.signal } : {}),
-    headers: { Authorization: `Bearer ${config.openaiKey}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      model: SCENE_IMAGE_MODEL,
-      prompt,
-      size: "1024x1024",
-      n: 1,
-      output_format: IMAGE_EXT,
-      output_compression: IMAGE_COMPRESSION,
-    }),
-  });
-  if (!res.ok) throw new SceneImageError(res.status, (await res.text()).slice(0, 300));
-
-  const json = (await res.json()) as { data?: { b64_json?: string; url?: string }[] };
-  const first = json.data?.[0];
   let bytes: Buffer;
-  if (first?.b64_json) {
-    bytes = Buffer.from(first.b64_json, "base64");
-  } else if (first?.url) {
-    // The images API returns either inline base64 or a short-lived URL depending on account/model
-    // settings; handle both rather than depending on one being configured.
-    const img = await doFetch(first.url, deps.signal ? { signal: deps.signal } : undefined);
-    if (!img.ok) throw new SceneImageError(img.status, `fetching generated image url failed`);
-    bytes = Buffer.from(await img.arrayBuffer());
+  let model: SceneImageModelName = SCENE_IMAGE_MODEL;
+  if (config.sceneImageBackend === "antigravity") {
+    // Local addition: Antigravity's image generator, converted to WebP (reasoning/antigravityImage.ts).
+    model = ANTIGRAVITY_SCENE_IMAGE_MODEL;
+    try {
+      bytes = await generateImageWithAntigravity(prompt, deps.signal ? { signal: deps.signal } : {});
+    } catch (err) {
+      if (err instanceof AntigravityImageError) throw new SceneImageError("antigravity", err.reason);
+      throw err;
+    }
   } else {
-    throw new SceneImageError("no-image", "response contained neither b64_json nor url");
+    const res = await doFetch("https://api.openai.com/v1/images/generations", {
+      method: "POST",
+      ...(deps.signal ? { signal: deps.signal } : {}),
+      headers: { Authorization: `Bearer ${config.openaiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: SCENE_IMAGE_MODEL,
+        prompt,
+        size: "1024x1024",
+        n: 1,
+        output_format: IMAGE_EXT,
+        output_compression: IMAGE_COMPRESSION,
+      }),
+    });
+    if (!res.ok) throw new SceneImageError(res.status, (await res.text()).slice(0, 300));
+
+    const json = (await res.json()) as { data?: { b64_json?: string; url?: string }[] };
+    const first = json.data?.[0];
+    if (first?.b64_json) {
+      bytes = Buffer.from(first.b64_json, "base64");
+    } else if (first?.url) {
+      // The images API returns either inline base64 or a short-lived URL depending on account/model
+      // settings; handle both rather than depending on one being configured.
+      const img = await doFetch(first.url, deps.signal ? { signal: deps.signal } : undefined);
+      if (!img.ok) throw new SceneImageError(img.status, `fetching generated image url failed`);
+      bytes = Buffer.from(await img.arrayBuffer());
+    } else {
+      throw new SceneImageError("no-image", "response contained neither b64_json nor url");
+    }
   }
 
   // Checked before anything touches the filesystem: Buffer.from(x, "base64") silently drops what it
@@ -432,7 +448,7 @@ export async function generateSceneImage(
     }
     throw err;
   }
-  return { file, prompt, model: SCENE_IMAGE_MODEL };
+  return { file, prompt, model };
 }
 
 // Wire shape only — the 0–1 range check and the "is this box usable" decision are

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import type { ReasoningFailureKind } from "@toefl-prep/shared";
 import { config } from "../../lib/config.js";
 import { extractJsonObject } from "../../lib/jsonExtract.js";
+import { runAntigravity } from "./antigravityRunner.js";
 import type { ProviderResult } from "./contracts.js";
 import {
   reportTranscript,
@@ -193,6 +194,9 @@ export async function runCodex<T>(
   try {
     if (!isCodexStrictOutputSchema(options.jsonSchema)) {
       return failure<T>("configuration");
+    }
+    if (config.codexBackend === "antigravity") {
+      return await runAntigravity(options, deadline);
     }
 
     return await withPrivateTempDir("toefl-codex-", async (tempDir) => {
